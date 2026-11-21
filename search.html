@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>CourseCompass | UIUC course search</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{ margin: 0; background: #faf8f3; color: #172d37; font: 1rem/1.55 "Source Sans 3", system-ui, sans-serif; }}
+    header {{ padding: 1rem max(5vw, calc((100% - 48rem) / 2)); background: #152f3c; color: white; }}
+    header strong {{ letter-spacing: -.03em; font-size: 1.2rem; }}
+    main {{ max-width: 50rem; padding: 2.5rem 1rem 4rem; margin: auto; }}
+    h1, h2, h3 {{ font-family: "Source Serif 4", Georgia, serif; line-height: 1.15; }}
+    h1 {{ font-size: clamp(2.3rem, 6vw, 3.7rem); margin: 0 0 .65rem; font-weight: 500; }}
+    .scope, small, .meta span, h2 span {{ color: #51616a; }}
+    form {{ margin: 1.7rem 0 .55rem; }}
+    label {{ display:block; margin-bottom:.4rem; font-weight:600; }}
+    .field {{ display:flex; gap:.4rem; }}
+    input, button {{ font:inherit; padding:.8rem; border-radius:.3rem; }}
+    input {{ flex:1; min-width:0; border:1px solid #657781; }}
+    button {{ background:#a53c17; color:white; border:0; padding-inline:1.3rem; cursor:pointer; font-weight:650; }}
+    a {{ color:#20536a; text-underline-offset:.15em; }}
+    .examples {{ font-size:.9rem; margin:0; }}
+    h2 {{ margin:2.4rem 0 .5rem; }}
+    ol {{ list-style:none; padding:0; }}
+    article {{ border-top:1px solid #c8d0ce; padding:1.2rem 0; }}
+    .meta {{ display:flex; justify-content:space-between; gap:.6rem; font-size:.86rem; }}
+    .meta b {{ color:#a53c17; }}
+    h3 {{ margin:.4rem 0; font-size:1.5rem; }}
+    article p {{ margin:.55rem 0; }}
+    small {{ display:block; }}
+    summary {{ color:#20536a; cursor:pointer; font-size:.9rem; }}
+  </style>
+</head>
+<body>
+  <header><strong>CourseCompass</strong></header>
+  <main>
+    <h1>Find a UIUC course</h1>
+    <p class="scope">Search CS, STAT, and INFO course descriptions from Spring 2025 through Fall 2026.</p>
+    <form method="get" action="/">
+      <label for="query">What would you like to learn?</label>
+      <div class="field"><input type="search" id="query" name="q" value="{query}" maxlength="500" placeholder="Describe an interest or enter a course number"><button>Search</button></div>
+    </form>
+    <p class="examples">Try {examples}</p>
+    {results}
+  </main>
+</body>
+</html>
