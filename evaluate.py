@@ -1,4 +1,4 @@
-"""Prepare a judgment worksheet or score BM25 against completed judgments."""
+"""Pool three top-five rankings and evaluate them against shared judgments."""
 
 import argparse
 import csv
@@ -6,7 +6,8 @@ from math import log2
 from pathlib import Path
 from statistics import mean
 
-from coursecompass import CourseIndex, load_courses
+from coursecompass import METHODS, CourseIndex, load_courses
+from semantic import SemanticUnavailable
 
 
 QUERIES = Path(__file__).parent / "evaluation" / "queries.csv"
@@ -19,15 +20,21 @@ def read_queries():
 
 
 def prepare(path, index, queries):
-    # Present candidates in course order so rank does not cue the reviewer.
+    if path.exists():
+        raise FileExistsError(f"Worksheet already exists: {path}")
+    rows = []
+    for qid, query in queries.items():
+        candidates = {match.course.code: match.course for method in METHODS
+                      for match in index.search(query, method=method)}
+        for code in sorted(candidates):
+            c = candidates[code]
+            rows.append((qid, query, code, c.title, c.description, c.source_url, ""))
+    # Open only after all rankings succeed. Hide the method and rank from graders.
     with path.open("x", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(FIELDS)
-        for qid, query in queries.items():
-            matches = sorted(index.search(query), key=lambda m: m.course.code)
-            for match in matches:
-                c = match.course
-                writer.writerow((qid, query, c.code, c.title, c.description, c.source_url, ""))
+        writer.writerows(rows)
+    print(f"Wrote {len(rows)} unique query/course pairs to {path}.")
 
 
 def read_grades(path, index, queries):
@@ -38,9 +45,11 @@ def read_grades(path, index, queries):
             raise ValueError("The worksheet needs query_id, course_id, and grade columns.")
         for line, row in enumerate(reader, start=2):
             qid = row["query_id"]
-            course = index.by_alias.get(row["course_id"].strip().upper())
+            course = index.by_alias.get((row["course_id"] or "").strip().upper())
             if qid not in queries or course is None:
                 raise ValueError(f"Unknown query or course on line {line}.")
+            if "query" in row and row["query"] != queries[qid]:
+                raise ValueError(f"Query text differs from {qid} on line {line}.")
             if course.code in grades[qid]:
                 raise ValueError(f"Duplicate judgment on line {line}.")
             if row["grade"] not in {"0", "1", "2"}:
@@ -61,17 +70,20 @@ def metrics_at_five(ranked_codes, judgments):
 
 
 def score(index, queries, judgments):
-    results = []
+    results = {method: [] for method in METHODS}
     for qid, query in queries.items():
-        codes = [match.course.code for match in index.search(query)]
-        missing = set(codes) - judgments[qid].keys()
-        if missing:
-            raise ValueError(f"{qid} needs judgments for {', '.join(sorted(missing))}.")
-        results.append((qid, *metrics_at_five(codes, judgments[qid])))
-    print("query_id   Precision@5   nDCG@5")
-    for qid, precision, ndcg in results:
-        print(f"{qid:9}  {precision:8.3f}   {ndcg:.3f}")
-    print(f"Mean       {mean(p for _, p, _ in results):8.3f}   {mean(n for _, _, n in results):.3f}")
+        for method in METHODS:
+            codes = [m.course.code for m in index.search(query, method=method)]
+            missing = set(codes) - judgments[qid].keys()
+            if missing:
+                raise ValueError(f"{qid} ({method}) needs judgments for {', '.join(sorted(missing))}.")
+            results[method].append((qid, *metrics_at_five(codes, judgments[qid])))
+    print("query_id  method      Precision@5  nDCG@5")
+    for method, rows in results.items():
+        for qid, precision, ndcg in rows:
+            print(f"{qid:9} {method:10}  {precision:9.3f}  {ndcg:.3f}")
+    for method, rows in results.items():
+        print(f"Mean      {method:10}  {mean(p for _, p, _ in rows):9.3f}  {mean(n for _, _, n in rows):.3f}")
 
 
 def main():
@@ -86,7 +98,7 @@ def main():
             prepare(args.worksheet, index, queries)
         else:
             score(index, queries, read_grades(args.worksheet, index, queries))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, SemanticUnavailable) as exc:
         parser.exit(1, f"{exc}\n")
 
 

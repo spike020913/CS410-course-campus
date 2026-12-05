@@ -16,6 +16,9 @@
     form {{ margin: 1.7rem 0 .55rem; }}
     label {{ display:block; margin-bottom:.4rem; font-weight:600; }}
     .field {{ display:flex; gap:.4rem; }}
+    .method {{ display:flex; align-items:center; gap:.6rem; margin:.75rem 0; }}
+    .method label {{ margin:0; }}
+    select {{ font:inherit; padding:.25rem; color:inherit; }}
     input, button {{ font:inherit; padding:.8rem; border-radius:.3rem; }}
     input {{ flex:1; min-width:0; border:1px solid #657781; }}
     button {{ background:#a53c17; color:white; border:0; padding-inline:1.3rem; cursor:pointer; font-weight:650; }}
@@ -40,6 +43,7 @@
     <form method="get" action="/">
       <label for="query">What would you like to learn?</label>
       <div class="field"><input type="search" id="query" name="q" value="{query}" maxlength="500" placeholder="Describe an interest or enter a course number"><button>Search</button></div>
+      <div class="method"><label for="method">Ranking method</label><select id="method" name="method">{options}</select></div>
     </form>
     <p class="examples">Try {examples}</p>
     {results}

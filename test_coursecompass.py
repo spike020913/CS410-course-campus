@@ -1,8 +1,18 @@
 import math
+import csv
+from contextlib import redirect_stdout
+from importlib.util import find_spec
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from urllib.parse import urlencode
+from unittest.mock import patch
 
-from coursecompass import CourseIndex, load_courses
-from evaluate import metrics_at_five
+from app import web_app
+from coursecompass import METHODS, CourseIndex, fuse, load_courses
+from evaluate import metrics_at_five, prepare, read_grades, score
+from semantic import FILES, MODEL_DIR, SemanticUnavailable
 
 
 class CatalogSearchTests(unittest.TestCase):
@@ -31,6 +41,27 @@ class CatalogSearchTests(unittest.TestCase):
             with self.subTest(query=query):
                 self.assertEqual(self.index.search(query), [])
 
+    def test_exact_codes_and_empty_queries_bypass_model(self):
+        with patch("coursecompass.SemanticIndex", side_effect=AssertionError):
+            for method in METHODS:
+                self.assertEqual(self.index.search("STAT361", method=method)[0].course.code, "CS 361")
+                self.assertEqual(self.index.search("??", method=method), [])
+                self.assertEqual(self.index.search("CS 000", method=method), [])
+
+    def test_fusion_uses_both_lists_and_keeps_unique_courses(self):
+        a, b, c = self.index.courses[:3]
+        combined = fuse([a, b], [c, b], 3)
+        self.assertEqual(combined[0], b)
+        self.assertCountEqual(combined, [a, b, c])
+
+    def test_missing_model_is_visible_in_web_interface(self):
+        with patch("coursecompass.SemanticIndex", side_effect=SemanticUnavailable("Run setup.")):
+            env = {"PATH_INFO": "/", "QUERY_STRING": urlencode({"q": "music", "method": "hybrid"})}
+            statuses = []
+            page = web_app(self.index)(env, lambda status, headers: statuses.append(status))
+            self.assertEqual(statuses, ["503 Service Unavailable"])
+            self.assertIn(b"Run setup", page[0])
+
 
 class GradingTests(unittest.TestCase):
     def test_discount_and_ideal_use_all_judged_courses(self):
@@ -41,3 +72,53 @@ class GradingTests(unittest.TestCase):
 
     def test_zero_gain_query(self):
         self.assertEqual(metrics_at_five(["A"], {"A": 0}), (0.0, 0.0))
+
+
+@unittest.skipUnless(
+    all(find_spec(name) for name in ("onnxruntime", "numpy", "tokenizers"))
+    and all((MODEL_DIR / name).is_file() for name in FILES),
+    "Install requirements and run python semantic.py for model integration tests.",
+)
+class SemanticIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.index = CourseIndex(load_courses())
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.index.db.close()
+
+    def test_retrieval_and_excerpts_use_real_model_and_catalog(self):
+        query = "How do search engines find the right web pages?"
+        for method in ("semantic", "hybrid"):
+            matches = self.index.search(query, method=method)
+            self.assertIn("CS 410", [m.course.code for m in matches])
+            self.assertEqual(len({m.course.code for m in matches}), 5)
+            for m in matches:
+                self.assertIn(m.excerpt.strip("… "), " ".join(m.course.description.split()))
+
+    def test_pool_and_score_workflow(self):
+        queries = {"q": "How do search engines find the right web pages?"}
+        with TemporaryDirectory(dir=Path.cwd()) as temp, redirect_stdout(StringIO()) as output:
+            path = Path(temp) / "judgments.csv"
+            prepare(path, self.index, queries)
+            with self.assertRaises(FileExistsError):
+                prepare(path, self.index, queries)
+            with self.assertRaisesRegex(ValueError, "grade"):
+                read_grades(path, self.index, queries)
+            with path.open(encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            expected = {m.course.code for method in METHODS
+                        for m in self.index.search(queries["q"], method=method)}
+            self.assertEqual([r["course_id"] for r in rows], sorted(expected))
+            with path.open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=rows[0])
+                writer.writeheader()
+                for row in rows:
+                    writer.writerow(dict(row, grade="2" if row["course_id"] == "CS 410" else "0"))
+            grades = read_grades(path, self.index, queries)
+            score(self.index, queries, grades)
+            self.assertEqual(output.getvalue().count("Mean "), 3)
+            del grades["q"]["CS 410"]
+            with self.assertRaisesRegex(ValueError, "needs judgments"):
+                score(self.index, queries, grades)
