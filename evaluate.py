@@ -58,6 +58,29 @@ def read_grades(path, index, queries):
     return grades
 
 
+def reconcile(first_path, second_path, output_path, index, queries):
+    if first_path.resolve() == second_path.resolve():
+        raise ValueError("Supply two independently graded worksheets.")
+    first = read_grades(first_path, index, queries)
+    second = read_grades(second_path, index, queries)
+    rows = []
+    disagreements = 0
+    for qid, query in queries.items():
+        if first[qid].keys() != second[qid].keys():
+            raise ValueError(f"The reviewers graded different sets of courses for {qid}.")
+        for code in sorted(first[qid]):
+            a, b = first[qid][code], second[qid][code]
+            c = index.by_alias[code]
+            rows.append((qid, query, code, c.title, c.description, c.source_url,
+                         a, b, a if a == b else ""))
+            disagreements += a != b
+    with output_path.open("x", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow((*FIELDS[:-1], "reviewer_a", "reviewer_b", "grade"))
+        writer.writerows(rows)
+    print(f"Saved both ratings for {len(rows)} pairs; discuss the {disagreements} blank final grades.")
+
+
 def metrics_at_five(ranked_codes, judgments):
     grades = [judgments[code] for code in ranked_codes[:5]]
     ideal = sorted(judgments.values(), reverse=True)[:5]
@@ -88,14 +111,21 @@ def score(index, queries, judgments):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "score"))
-    parser.add_argument("worksheet", type=Path)
+    actions = parser.add_subparsers(dest="action", required=True)
+    for name in ("prepare", "score"):
+        actions.add_parser(name).add_argument("worksheet", type=Path)
+    merge = actions.add_parser("reconcile", help="Compare two independently graded copies")
+    merge.add_argument("reviewer_a", type=Path)
+    merge.add_argument("reviewer_b", type=Path)
+    merge.add_argument("worksheet", type=Path)
     args = parser.parse_args()
     index = CourseIndex(load_courses())
     queries = read_queries()
     try:
         if args.action == "prepare":
             prepare(args.worksheet, index, queries)
+        elif args.action == "reconcile":
+            reconcile(args.reviewer_a, args.reviewer_b, args.worksheet, index, queries)
         else:
             score(index, queries, read_grades(args.worksheet, index, queries))
     except (OSError, ValueError, SemanticUnavailable) as exc:

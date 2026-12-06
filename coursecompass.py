@@ -36,6 +36,14 @@ class Course:
         return "Limited catalog description" if self.low_content else ""
 
 
+def catalog_description(cleaned, raw):
+    cleaned = cleaned.strip()
+    raw = (raw or "").strip()
+    if len(cleaned) < 40 and len(raw) > len(cleaned):
+        return raw
+    return cleaned
+
+
 def load_courses(path=CATALOG):
     with open(path, encoding="utf-8-sig", newline="") as stream:
         rows = list(csv.DictReader(stream))
@@ -65,7 +73,8 @@ def load_courses(path=CATALOG):
         members = [by_code[key] for key in sorted(group) if key in by_code]
         row = max(members, key=lambda r: (r["low_content"] == "FALSE", len(r["description"])))
         courses.append(Course(
-            row["course_id"], row["title"], row["description"], row["prerequisites"],
+            row["course_id"], row["title"],
+            catalog_description(row["description"], row.get("raw_description")), row["prerequisites"],
             row["source_url"], row["last_seen_term"], tuple(sorted(group)),
             row["low_content"] == "TRUE",
         ))

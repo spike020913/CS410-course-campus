@@ -10,8 +10,8 @@ from urllib.parse import urlencode
 from unittest.mock import patch
 
 from app import web_app
-from coursecompass import METHODS, CourseIndex, fuse, load_courses
-from evaluate import metrics_at_five, prepare, read_grades, score
+from coursecompass import METHODS, CourseIndex, catalog_description, fuse, load_courses
+from evaluate import metrics_at_five, prepare, read_grades, reconcile, score
 from semantic import FILES, MODEL_DIR, SemanticUnavailable
 
 
@@ -29,6 +29,17 @@ class CatalogSearchTests(unittest.TestCase):
         self.assertEqual(match.course.code, "CS 361")
         self.assertIn("probability", match.excerpt.lower())
         self.assertTrue(match.course.source_url.endswith("/CS/361"))
+
+    def test_short_description_fallback_boundaries(self):
+        raw = "x" * 80
+        self.assertEqual(catalog_description(" " + "x" * 39, raw), raw)
+        self.assertEqual(catalog_description("x" * 40, raw), "x" * 40)
+        self.assertEqual(catalog_description(" short ", " raw "), "short")
+        self.assertEqual(catalog_description("", None), "")
+        course = self.index.by_alias["CS 397"]
+        self.assertIn("Consent of instructor", course.description)
+        self.assertIn(course, [m.course for m in self.index.search("consent", limit=253)])
+        self.assertEqual(self.index.search("high-dimensional statistics")[0].course.code, "STAT 572")
 
     def test_music_query_retrieves_catalog_evidence(self):
         matches = self.index.search("I want to make music with computers.")
@@ -64,6 +75,26 @@ class CatalogSearchTests(unittest.TestCase):
 
 
 class GradingTests(unittest.TestCase):
+    def test_independent_ratings_and_consensus(self):
+        with TemporaryDirectory(dir=Path.cwd()) as tmp, redirect_stdout(StringIO()):
+            first, second, merged = (Path(tmp) / name for name in ("a.csv", "b.csv", "final.csv"))
+            fields = "query_id,course_id,grade\n"
+            first.write_text(fields + "q,CS 410,2\nq,CS 397,0\n", encoding="utf-8")
+            second.write_text(fields + "q,CS 397,1\nq,CS 410,2\n", encoding="utf-8")
+            index = CourseIndex(load_courses())
+            self.addCleanup(index.db.close)
+            queries = {"q": "search engines"}
+            reconcile(first, second, merged, index, queries)
+            with merged.open(encoding="utf-8-sig", newline="") as stream:
+                rows = {r["course_id"]: r for r in csv.DictReader(stream)}
+            self.assertEqual(rows["CS 410"]["grade"], "2")
+            self.assertEqual([rows["CS 397"][k] for k in ("reviewer_a", "reviewer_b", "grade")], ["0", "1", ""])
+            with self.assertRaisesRegex(ValueError, "grade"):
+                read_grades(merged, index, queries)
+            second.write_text(fields + "q,CS 410,2\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "different sets"):
+                reconcile(first, second, merged, index, queries)
+
     def test_discount_and_ideal_use_all_judged_courses(self):
         precision, ndcg = metrics_at_five(["A", "B"], {"A": 0, "B": 1, "C": 2})
         discount = 1 / math.log2(3)
